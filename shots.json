@@ -1,0 +1,38 @@
+[
+  {
+    "name": "1-tide.jpg",
+    "query": "?shot=play&seed=7",
+    "scene": "play",
+    "caption": "CINDERREACH from the third-person camera: the Reachwalker on the isle, a warded bridge out to a shard islet, and the Cinder Tide's ember wall closing on the rim.",
+    "width": 1280,
+    "height": 720,
+    "quality": 0.88
+  },
+  {
+    "name": "2-title.jpg",
+    "query": "?shot=start&seed=7",
+    "scene": "start",
+    "caption": "The title screen over the living isle, with the seed and the controls.",
+    "width": 1280,
+    "height": 720,
+    "quality": 0.88
+  },
+  {
+    "name": "3-forge.jpg",
+    "query": "?shot=forge&seed=7",
+    "scene": "forge",
+    "caption": "The Ember Forge at night: 3 Emberloam + 2 Duskslate makes Wardstone under a sky of stars.",
+    "width": 1280,
+    "height": 720,
+    "quality": 0.88
+  },
+  {
+    "name": "4-hearth.jpg",
+    "query": "?shot=win&seed=7",
+    "scene": "win",
+    "caption": "The Hearth awakened: ten Skyquartz home, the isle holding, and the run's final score.",
+    "width": 1280,
+    "height": 720,
+    "quality": 0.88
+  }
+]
