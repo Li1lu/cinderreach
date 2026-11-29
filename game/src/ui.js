@@ -3,7 +3,8 @@
 // behind all of it; nothing here reads game state it was not handed.
 import { CAM_NAMES } from './camera.js';
 import {
-  BLOCKS, CINDERSTONE, EMBERGLASS, HOME, HOTBAR, LOAM, QUARTZ, RECIPES, SLATE, WARD,
+  BLOCKS, CINDERSTONE, EMBERGLASS, FAVOURS, HOME, HOTBAR, LOAM, QUARTZ, RECIPES, SLATE, WARD,
+  favourById,
 } from './config.js';
 import { tileIcon } from './textures.js';
 
@@ -33,6 +34,10 @@ export function createUI(options) {
     toast: $('toast'),
     hotbar: $('hotbar'),
     pips: $('shard-pips'),
+    carried: $('carried'),
+    favourLine: $('favour-line'),
+    tideState: $('tide-state'),
+    tideCountdown: $('tide-countdown'),
     compassRow: $('compass-row'),
     compassNeedle: $('compass-needle'),
     compassDist: $('compass-dist'),
@@ -48,6 +53,11 @@ export function createUI(options) {
     craftPalette: $('craft-palette'),
     craftNote: $('craft-note'),
     craftMake: $('craft-make'),
+    forgeBank: $('forge-bank'),
+    forgeForge: $('forge-forge'),
+    forgeBankGoal: $('forge-bank-goal'),
+    forgeForgeGain: $('forge-forge-gain'),
+    forgeChoiceFoot: $('forge-choice-foot'),
     rightPanel: document.querySelector('.panel.right'),
     mute: $('mute'),
     seed: $('seed-label'),
@@ -56,8 +66,12 @@ export function createUI(options) {
     endSub: $('end-sub'),
     endStats: $('end-stats'),
     endBest: $('end-best'),
+    endGrade: $('end-grade-letter'),
+    favourList: $('favour-list'),
     restart: $('restart'),
     bestTitle: $('best-title'),
+    titleRecords: $('title-records'),
+    titleFavour: $('title-favour'),
     flash: $('flash'),
     fatal: $('fatal'),
     start: $('start'),
@@ -111,6 +125,27 @@ export function createUI(options) {
     palEls.push({ button, count, id, src: img.src });
   }
   els.craftMake.addEventListener('click', () => options.onCraftMake?.());
+  els.forgeBank.addEventListener('click', () => options.onBankShard?.());
+  els.forgeForge.addEventListener('click', () => options.onForgeShard?.());
+
+  // Three favours for the next run only: pick one, then restart.
+  const favourEls = [];
+  for (const favour of FAVOURS) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'favour';
+    const title = document.createElement('b');
+    title.textContent = `${favour.key} · ${favour.name.toUpperCase()}`;
+    const blurb = document.createElement('span');
+    blurb.textContent = favour.blurb;
+    button.append(title, blurb);
+    button.addEventListener('click', () => options.onFavour?.(favour.id));
+    els.favourList.append(button);
+    favourEls.push({ id: favour.id, button });
+  }
+
+  let chosenFavour = null;
+  let bestRecords = { bestScore: 0, bestTime: 0, bestGrade: '', runs: 0 };
 
   let toastTimer = 0;
   let lastMessageSeq = -1;
@@ -120,7 +155,7 @@ export function createUI(options) {
     shards: '', score: '', integrity: '', clock: '', objective: '', selected: -1, counts: '',
     total: -1, full: -1, compass: -1, compassDist: -1, tide: '', urgent: null, muted: null,
     phase: '', tideLine: -1, ring: -1, player: '', grid: '', pal: '', out: '', canForge: null,
-    cam: '',
+    cam: '', carried: '', tideState: '', countdown: '', favour: null, favourPicked: '',
   };
 
   /** One small diamond per shard still out there: the goal as a picture, not just a number. */
@@ -154,8 +189,29 @@ export function createUI(options) {
     els.seed.textContent = String(seed);
   }
 
+  /** The title's records strip: best score, best winning time, best grade and the run count. */
+  function setRecords(records) {
+    bestRecords = { ...bestRecords, ...(records ?? {}) };
+    els.bestTitle.textContent = '';
+    const parts = [];
+    if (bestRecords.bestScore > 0) parts.push(`BEST REACH <b>${bestRecords.bestScore.toLocaleString('en-US')}</b>`);
+    if (bestRecords.bestTime > 0) parts.push(`BEST TIME <b>${formatTime(bestRecords.bestTime)}</b>`);
+    if (bestRecords.bestGrade) parts.push(`<span class="grade">BEST GRADE ${bestRecords.bestGrade}</span>`);
+    if (bestRecords.runs > 0) parts.push(`RUNS ${bestRecords.runs}`);
+    els.titleRecords.innerHTML = parts.map((part) => `<span>${part}</span>`).join('');
+  }
+
   function setBest(best) {
-    els.bestTitle.textContent = best > 0 ? `BEST REACH  ${best.toLocaleString('en-US')}` : '';
+    setRecords({ bestScore: best });
+  }
+
+  /** Highlight the favour queued for the next run, on the end card and on the title. */
+  function setFavour(id) {
+    chosenFavour = id;
+    const favour = favourById(id);
+    favourEls.forEach((entry) => entry.button.classList.toggle('chosen', entry.id === id));
+    els.titleFavour.classList.toggle('hidden', !favour);
+    els.titleFavour.innerHTML = favour ? `NEXT FAVOUR · <b>${favour.name.toUpperCase()}</b> — ${favour.blurb}` : '';
   }
 
   function showMode(mode) {
@@ -197,6 +253,21 @@ export function createUI(options) {
       els.clock.textContent = clock;
       cache.clock = clock;
     }
+    const carried = run.inventory[QUARTZ] ?? 0;
+    const carriedKey = String(carried);
+    if (cache.carried !== carriedKey) {
+      cache.carried = carriedKey;
+      els.carried.classList.toggle('ready', carried > 0);
+      els.carried.innerHTML = carried > 0
+        ? `CARRIED <b>${carried}</b> — OPEN THE FORGE (C) TO BANK OR FORGE`
+        : 'CARRIED <b>0</b> — BREAK A CRYSTAL ON THE FAR ISLETS';
+    }
+    const favour = run.favour;
+    if (cache.favour !== (favour?.id ?? null)) {
+      cache.favour = favour?.id ?? null;
+      els.favourLine.classList.toggle('hidden', !favour);
+      els.favourLine.textContent = favour ? `FAVOUR · ${favour.name.toUpperCase()}` : '';
+    }
     const cam = CAM_NAMES[run.camMode ?? 0] ?? CAM_NAMES[0];
     if (cache.cam !== cam) {
       els.camMode.textContent = `CAM: ${cam}`;
@@ -231,7 +302,8 @@ export function createUI(options) {
     if (run.crafting) updateForge(run);
     let objective;
     if (run.kindled) objective = 'The Hearth is awake. The isle holds.';
-    else if (run.shards >= run.total) objective = 'The Hearth is ready. Carry the light home and press E.';
+    else if (run.shards >= run.total) objective = 'Every shard is banked. Return to the Hearth and press E.';
+    else if (carried > 0) objective = `${run.total - run.shards} more to bank — ${carried} carried to the Ember Forge (C).`;
     else if (run.shards > 0) objective = `${run.total - run.shards} Skyquartz still burn on the far islets.`;
     else objective = 'Bridge the dark and break the glowing Skyquartz.';
     if (cache.objective !== objective) {
@@ -274,6 +346,21 @@ export function createUI(options) {
       els.tideBar.style.width = `${Math.round(tide * 100)}%`;
       els.tideTime.textContent = tideText;
       cache.tide = tideText;
+    }
+    const tideState = run.tideState ?? 'RESTING';
+    const stateKey = tideState.toLowerCase();
+    if (cache.tideState !== stateKey) {
+      cache.tideState = stateKey;
+      els.tideState.className = `tide-state ${stateKey}`;
+      els.tideState.textContent = `TIDE · ${stateKey.toUpperCase()}`;
+      els.tideCountdown.className = `tide-countdown ${stateKey}`;
+    }
+    const countdown = tideState === 'BITING'
+      ? `THE TIDE IS BITING — ${run.decayBlocks} BLOCKS`
+      : `TIDE BITES IN ${Math.max(0, run.decayIn).toFixed(1)}s — ${run.decayBlocks} BLOCKS`;
+    if (cache.countdown !== countdown) {
+      cache.countdown = countdown;
+      els.tideCountdown.textContent = countdown;
     }
     const urgent = run.decayIn < 0.7 || run.integrity <= 28;
     if (cache.urgent !== urgent) {
@@ -347,6 +434,20 @@ export function createUI(options) {
       els.craftNote.dataset.advice = advice;
       els.craftNote.innerHTML = advice;
     }
+    const carried = run.inventory[QUARTZ] ?? 0;
+    const goal = `+1 toward the Hearth (${run.shards} / ${run.total})`;
+    const gain = `+1 Wardstone (have ${run.inventory[WARD] ?? 0})`;
+    if (els.forgeBankGoal.textContent !== goal) els.forgeBankGoal.textContent = goal;
+    if (els.forgeForgeGain.textContent !== gain) els.forgeForgeGain.textContent = gain;
+    const pick = carried <= 0 ? '0' : String(carried);
+    if (cache.favourPicked !== pick) {
+      cache.favourPicked = pick;
+      els.forgeBank.disabled = carried <= 0;
+      els.forgeForge.disabled = carried <= 0;
+      els.forgeChoiceFoot.textContent = carried > 0
+        ? `${carried} CARRIED — PRESS 1 OR 2 · THE CHOICE IS SPENT ON THIS SHARD`
+        : 'CARRY A SKYQUARTZ HERE TO CHOOSE';
+    }
   }
 
   /** Show or hide the forge card; the world keeps drawing behind it. */
@@ -355,25 +456,31 @@ export function createUI(options) {
     if (open) cache.grid = '';
   }
 
-  function showEnd(run, best) {
+  function showEnd(run, records = bestRecords, grade = 'C') {
     const won = run.mode === 'won';
     els.endKicker.textContent = won ? 'THE ISLE HOLDS' : 'THE DEEP CLAIMS YOU';
     els.endTitle.textContent = won ? 'HEARTH AWAKENED' : 'EMBER DEEP';
     els.endSub.textContent = won
-      ? 'Ten shards, one warm heart. The Cinder Tide breaks on your wardstone.'
-      : 'You stepped into the dark between the isles. It is patient, and it is deep.';
+      ? 'Ten shards banked, one warm heart. The Cinder Tide breaks on your wardstone.'
+      : 'The isle gave way between the burning edges. The Deep is patient, and it is deep.';
     const rows = [
       ['SCORE', run.score.toLocaleString('en-US')],
-      ['SKYQUARTZ', `${run.shards} / ${run.total}`],
-      ['BLOCKS PLACED', String(run.placed)],
-      ['RIM BURNED', String(run.burned)],
+      ['SHARDS BANKED', `${run.shards} / ${run.total}`],
+      ['CLOSE CALLS', String(run.closeCalls ?? 0)],
+      ['BLOCKS SAVED', String(run.blocksSaved ?? 0)],
       ['REACH TIME', formatTime(run.time)],
       ['ISLE LEFT', `${run.integrity}%`],
     ];
     els.endStats.innerHTML = rows
       .map(([label, value]) => `<div class="stat"><span>${label}</span><b>${value}</b></div>`)
       .join('');
-    els.endBest.textContent = best > 0 ? `BEST REACH ${best.toLocaleString('en-US')}${won && run.score >= best ? ' · NEW BEST' : ''}` : '';
+    els.endGrade.textContent = grade;
+    const best = records?.bestScore ?? 0;
+    const newBest = run.score > 0 && run.score >= best;
+    const bestLine = [];
+    if (best > 0) bestLine.push(`BEST REACH ${best.toLocaleString('en-US')}${newBest ? ' · NEW BEST' : ''}`);
+    if (records?.bestTime > 0) bestLine.push(`BEST TIME ${formatTime(records.bestTime)}`);
+    els.endBest.textContent = bestLine.join('  ·  ');
     els.restart.textContent = won ? 'RAISE ANOTHER ISLE' : 'RISE AGAIN';
     els.restart.focus({ preventScroll: true });
   }
@@ -403,5 +510,8 @@ export function createUI(options) {
   els.restart.addEventListener('click', options.onRestart);
   els.mute.addEventListener('click', () => options.onMute?.());
 
-  return { els, update, showMode, showEnd, showToast, setSeed, setBest, setMuted, flash, fatal, setCraftOpen, slotEls };
+  return {
+    els, update, showMode, showEnd, showToast, setSeed, setBest, setRecords, setFavour, setMuted,
+    flash, fatal, setCraftOpen, slotEls,
+  };
 }

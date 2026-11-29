@@ -234,6 +234,49 @@ export const START_INVENTORY = {
 };
 export const BEST_KEY = 'cinderreach-best';
 export const MUTE_KEY = 'cinderreach-muted';
+export const RECORDS_KEY = 'cinderreach-records';
+
+/**
+ * The Tide's telegraph: how many seconds before a bite the blocks it will take pulse ember-red.
+ * Favour "Ember Sight" widens the window, so the player reads the intent a full second earlier.
+ */
+export const TIDE_WARN = 0.8;
+export const TIDE_WARN_SIGHT = 1.8;
+/** How long after a bite the tide reports BITING before it settles back into RESTING. */
+export const TIDE_BITE_HOLD = 0.45;
+
+/** A shard is one of two things: progress banked toward the Hearth, or one Wardstone forged. */
+export const SHARD = { bankScore: 200, forgeScore: 120, forgeWard: 1 };
+
+/**
+ * The three favours offered at the end of a run, good for the next run only. Each bends one rule
+ * the player already feels: the telegraph's warning, the first wall they can place, or the clock.
+ */
+export const FAVOURS = [
+  {
+    id: 'sight',
+    key: '1',
+    name: 'Ember Sight',
+    blurb: 'The Tide telegraphs 1 s earlier: its red blocks pulse for 1.8 s, not 0.8 s.',
+  },
+  {
+    id: 'pockets',
+    key: '2',
+    name: 'Stone Pockets',
+    blurb: 'Start the next run carrying +1 Wardstone, ready for the rim.',
+  },
+  {
+    id: 'slowburn',
+    key: '3',
+    name: 'Slow Burn',
+    blurb: 'The first Tide bite of the next run is delayed by 10 s.',
+  },
+];
+
+export function favourById(id) {
+  return FAVOURS.find((favour) => favour.id === id) ?? null;
+}
+
 
 export const VIEW = { fov: 70, near: 0.08, far: 340 };
 export const FOG = { color: [0.115, 0.062, 0.13], near: 38, far: 150 };

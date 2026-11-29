@@ -4,7 +4,8 @@
 // Deep ends the run too. Every block of feedback the rest of the game shows is produced here.
 import {
   AIR, BLOCKS, COLLAPSE, CYCLE, DANGER, DECAY, HARDNESS, HEARTH, HOME, HOTBAR, PLAYER, QUARTZ,
-  RECIPES, SHARDS_TOTAL, START_INVENTORY, TIDE, WARD,
+  RECIPES, SHARD, SHARDS_TOTAL, START_INVENTORY, TIDE, TIDE_BITE_HOLD, TIDE_WARN, TIDE_WARN_SIGHT,
+  WARD, favourById,
 } from './config.js';
 import {
   CAM_FIRST, CAM_FREE, CAM_NAMES, cameraDirection, computeCamera, flyCamera,
@@ -45,6 +46,17 @@ export function createGame(seed) {
     decayIn: DECAY.every,
     decayEvery: DECAY.every,
     decayBlocks: DECAY.blocks,
+    /** The Tide's readable intent: RESTING, GATHERING (red blocks pulsing) or BITING. */
+    tideState: 'RESTING',
+    tideWarn: TIDE_WARN,
+    tidePreview: [],
+    tideBiteFlash: 0,
+    tidePreviewTick: 0,
+    /** Run tally for the end card, and the favour picked for this run (next run only). */
+    closeCalls: 0,
+    blocksSaved: 0,
+    favour: null,
+    firstDelay: 0,
     kindled: false,
     nearHearth: false,
     canKindle: false,
@@ -74,6 +86,7 @@ export function createGame(seed) {
   let freeCam = null;
   let flyCam = null;
   let emberTimer = 0;
+  let runGrade = 'C';
   let warnedRim = false;
   let warnedPickup = false;
   let warnedLow = false;
@@ -109,7 +122,16 @@ export function createGame(seed) {
     return { x: Math.cos(angle) * r, y, z: Math.sin(angle) * r };
   }
 
-  function resetRun() {
+  /** The end-of-run grade: a won isle with time and integrity to spare earns the top marks. */
+  function gradeOf() {
+    const perf = run.score + run.integrity * 6 + (run.kindled ? 900 : 0) - Math.floor(run.time / 10);
+    if (perf >= 6200) return 'S';
+    if (perf >= 4600) return 'A';
+    if (perf >= 3200) return 'B';
+    return 'C';
+  }
+
+  function resetRun(favourId = null) {
     world.generate();
     player.spawn(world.state.spawn.x, world.state.spawn.z);
     run.time = 0;
@@ -124,7 +146,18 @@ export function createGame(seed) {
     run.integrity = world.state.integrity;
     run.decayEvery = tideEvery();
     run.decayBlocks = tideBlocks();
-    run.decayIn = run.decayEvery;
+    run.favour = favourById(favourId);
+    run.tideWarn = run.favour?.id === 'sight' ? TIDE_WARN_SIGHT : TIDE_WARN;
+    run.firstDelay = run.favour?.id === 'slowburn' ? 10 : 0;
+    run.decayIn = run.decayEvery + run.firstDelay;
+    run.tideState = 'RESTING';
+    run.tidePreview = [];
+    run.tideBiteFlash = 0;
+    run.tidePreviewTick = 0;
+    run.closeCalls = 0;
+    run.blocksSaved = 0;
+    runGrade = 'C';
+    if (run.favour?.id === 'pockets') run.inventory[WARD] += 1;
     run.kindled = false;
     run.nearHearth = false;
     run.canKindle = false;
@@ -155,10 +188,33 @@ export function createGame(seed) {
     run.mode = MODE_PLAY;
   }
 
-  function start() {
-    resetRun();
+  function start(favourId = null) {
+    resetRun(favourId);
     say('The rim is burning. Recover the ten Skyquartz.');
     events.push({ type: 'start' });
+  }
+
+  /**
+   * Read the current warning window without biting: the blocks that would burn pulse red, and the
+   * HUD reports RESTING, GATHERING or BITING. Deterministic, so the preview is the real next bite.
+   */
+  function refreshTide() {
+    if (run.mode !== MODE_PLAY) return run.tideState;
+    if (run.tideBiteFlash > 0) {
+      run.tideState = 'BITING';
+      run.tidePreview = [];
+      return run.tideState;
+    }
+    if (run.decayIn <= run.tideWarn) {
+      if (run.tideState !== 'GATHERING' || !run.tidePreview.length) {
+        run.tideState = 'GATHERING';
+        run.tidePreview = world.decayCandidates(run.decayBlocks);
+      }
+    } else {
+      run.tideState = 'RESTING';
+      run.tidePreview = [];
+    }
+    return run.tideState;
   }
 
   /** Drop a handful of glowing chips, embers or the block's own little floating drops at a cell. */
@@ -255,19 +311,18 @@ export function createGame(seed) {
       return;
     }
     if (id === QUARTZ) {
-      run.shards += 1;
+      // A shard is carried, not banked: the Forge is where it becomes progress or defence.
       run.inventory[QUARTZ] = (run.inventory[QUARTZ] ?? 0) + 1;
-      run.score += 200;
-      run.inventory[WARD] += 3;
+      run.score += 50;
       burst(x, y, z, [1.0, 0.36, 0.66], 16, 'ember');
       burst(x, y, z, [1.0, 0.5, 0.8], 4, 'drop');
-      say(`Skyquartz ${run.shards} / ${run.total} — the shard sings. +3 Wardstone.`);
+      const carried = run.inventory[QUARTZ];
+      say(`Skyquartz carried (${carried}). Open the Ember Forge with C to BANK or FORGE it.`);
       events.push({ type: 'pickup' });
       if (!warnedPickup) {
         warnedPickup = true;
-        say('The Tide feels the shard leave. It will bite faster now.');
+        say('A carried shard is only potential. The Forge decides what it becomes.');
       }
-      if (run.shards >= run.total) say('Every shard recovered. Return to the Hearth and press E.');
     } else {
       const give = def.yield;
       if (give != null) run.inventory[give] = (run.inventory[give] ?? 0) + 1;
@@ -314,11 +369,48 @@ export function createGame(seed) {
     } else {
       run.score += 10;
     }
+    run.blocksSaved = world.state.savedKeys.size;
     burst(cell.x, cell.y, cell.z, BLOCKS[id].chip ?? [0.7, 0.7, 0.7], 5, 'chip');
     events.push({ type: 'place', block: id });
   }
 
-  // --- the Ember Forge ---------------------------------------------------------------------
+  // --- the Ember Forge: shards are progress or defence --------------------------------------
+  /** Bank one carried Skyquartz toward the Hearth; the Tide answers by quickening. */
+  function bankShard() {
+    if ((run.inventory[QUARTZ] ?? 0) <= 0) {
+      say('No Skyquartz carried. Break a crystal on the far islets first.');
+      events.push({ type: 'deny' });
+      return false;
+    }
+    run.inventory[QUARTZ] -= 1;
+    run.shards += 1;
+    run.score += SHARD.bankScore;
+    run.decayEvery = tideEvery();
+    run.decayBlocks = tideBlocks();
+    run.tidePreview = [];
+    run.tidePreviewTick = 0;
+    say(`Banked ${run.shards} / ${run.total}. The Hearth grows warm; the Tide bites sooner.`);
+    events.push({ type: 'bank' });
+    if (run.shards >= run.total) say('Every shard is banked. Carry the light to the Hearth and press E.');
+    return true;
+  }
+
+  /** Forge one carried Skyquartz into Wardstone: safety now, at the cost of progress. */
+  function forgeShard() {
+    if ((run.inventory[QUARTZ] ?? 0) <= 0) {
+      say('No Skyquartz carried. Break a crystal on the far islets first.');
+      events.push({ type: 'deny' });
+      return false;
+    }
+    run.inventory[QUARTZ] -= 1;
+    run.inventory[WARD] = (run.inventory[WARD] ?? 0) + SHARD.forgeWard;
+    run.score += SHARD.forgeScore;
+    say(`Skyquartz forged into ${SHARD.forgeWard} Wardstone. The Hearth stays cold for it.`);
+    events.push({ type: 'forge', block: WARD });
+    return true;
+  }
+
+  // --- the Ember Forge grid ----------------------------------------------------------------
   /** Move one block from the bar into the forge grid: the first stack of that kind, else a free cell. */
   function craftAdd(id) {
     if ((run.inventory[id] ?? 0) <= 0) {
@@ -410,26 +502,33 @@ export function createGame(seed) {
     }
     run.kindled = true;
     run.score += 1000 + Math.max(0, 600 - Math.floor(run.time)) * 2;
+    run.blocksSaved = world.state.savedKeys.size;
     run.mode = MODE_WON;
     run.endReason = 'win';
     run.crafting = false;
+    runGrade = gradeOf();
     say('The Hearth wakes. The isle holds.');
     events.push({ type: 'win' });
   }
 
   function fail(reason, text) {
     if (run.mode !== MODE_PLAY) return;
+    runGrade = gradeOf();
+    run.blocksSaved = world.state.savedKeys.size;
+    run.tidePreview = [];
     run.mode = MODE_LOST;
     run.endReason = reason;
     say(text);
     events.push({ type: 'lose', reason });
   }
 
-  function decay() {
-    const removed = world.decayPulse(run.decayBlocks);
+  function decay(planned = null) {
+    const removed = world.decayPulse(run.decayBlocks, planned);
     run.integrity = world.state.integrity;
     run.tideLine = tideRadius();
     run.burned = world.state.burned;
+    run.blocksSaved = world.state.savedKeys.size;
+    if (run.integrity > COLLAPSE.integrity && run.integrity <= COLLAPSE.integrity + 6) run.closeCalls += 1;
     if (!removed.length) return 0;
     for (const cell of removed) {
       const chip = BLOCKS[cell.id]?.chip ?? [0.6, 0.4, 0.3];
@@ -570,15 +669,34 @@ export function createGame(seed) {
 
     run.decayEvery = tideEvery();
     run.decayBlocks = tideBlocks();
+    run.tideBiteFlash = Math.max(0, run.tideBiteFlash - dt);
     run.decayIn -= dt;
     if (run.decayIn <= 0) {
+      // The planned blocks from the telegraph are the blocks that burn, whenever they still stand.
       run.decayIn += run.decayEvery;
-      decay();
+      decay(run.tidePreview.length ? run.tidePreview : null);
+      run.tideBiteFlash = TIDE_BITE_HOLD;
+      run.tidePreview = [];
+      run.tideState = 'BITING';
       watchDanger();
       if (run.integrity <= COLLAPSE.integrity) {
+        runGrade = gradeOf();
         fail('collapse', 'The isle shears away beneath you.');
         return;
       }
+    } else if (run.tideBiteFlash > 0) {
+      run.tideState = 'BITING';
+    } else if (run.decayIn <= run.tideWarn) {
+      if (run.tideState !== 'GATHERING' || run.tidePreviewTick <= 0) {
+        run.tideState = 'GATHERING';
+        run.tidePreview = world.decayCandidates(run.decayBlocks);
+        run.tidePreviewTick = 0.2;
+      } else {
+        run.tidePreviewTick -= dt;
+      }
+    } else {
+      run.tideState = 'RESTING';
+      run.tidePreview = [];
     }
   }
 
@@ -649,5 +767,11 @@ export function createGame(seed) {
     craftMake,
     setCrafting,
     fillForge,
+    refreshTide,
+    bankShard,
+    forgeShard,
+    get grade() {
+      return run.mode === MODE_WON ? gradeOf() : runGrade;
+    },
   };
 }

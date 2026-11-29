@@ -5,7 +5,7 @@
 import {
   AIR, ASHWOOD, BLOCKS, CHALK, CINDERSTONE, DECAY, EMBERGLASS, HEARTH, HOME, LOAM, QUARTZ, SLATE, WARD,
 } from './config.js';
-import { createRandom, sampleWithoutReplacement } from './random.js';
+import { createRandom } from './random.js';
 import { fbm2, fbm3 } from './noise.js';
 
 const LIMIT = 96;
@@ -25,6 +25,8 @@ export function createWorld(seed = 1) {
   const rimKeys = new Set();
   /** Blocks the player placed: the Tide can eat these wherever they stand, bridges included. */
   const builtKeys = new Set();
+  /** Rim cells a Wardstone has shielded from the Tide at least once: the run's "blocks saved". */
+  const savedKeys = new Set();
   const state = {
     seed,
     homeTotal: 0,
@@ -33,11 +35,10 @@ export function createWorld(seed = 1) {
     hearth: { x: 0, y: HOME.top + 1, z: 0 },
     shardSpots: [],
     islets: [],
+    savedKeys,
     version: 0,
     spawn: { x: 0.5, z: HOME.spawnZ },
   };
-  let decayRandom = createRandom((seed ^ 0xa5a5a5a5) >>> 0);
-
   const inside = (x, y, z) => x > -LIMIT && x < LIMIT && z > -LIMIT && z < LIMIT && y > 0 && y < HEIGHT;
   const get = (x, y, z) => (inside(x, y, z) ? blocks.get(pack(x, y, z)) ?? AIR : AIR);
   const isSolid = (x, y, z) => get(x, y, z) !== AIR;
@@ -131,8 +132,8 @@ export function createWorld(seed = 1) {
     state.shardSpots.length = 0;
     state.islets.length = 0;
     state.burned = 0;
+    savedKeys.clear();
     state.version += 1;
-    decayRandom = createRandom((seed ^ 0xa5a5a5a5) >>> 0);
 
     addIsland(0, 0, HOME.top, HOME.radius, true);
 
@@ -258,7 +259,20 @@ export function createWorld(seed = 1) {
    * built, outside the Hearth's ward, and delete them. Candidates are sampled without replacement so
    * a pulse never bites the same block twice. Returns what burned so the game can throw embers.
    */
-  function decayPulse(count = DECAY.blocks) {
+  /**
+   * A stable 0..1 jitter per cell, so the order candidates are chosen in does not depend on how
+   * many times it was asked: asking twice for the same world gives the same answer, which is what
+   * lets the telegraph show the very blocks the next bite will take.
+   */
+  function cellJitter(key) {
+    let h = (key ^ (key >>> 13) ^ seed) >>> 0;
+    h = Math.imul(h ^ (h >>> 16), 0x45d9f3b) >>> 0;
+    h = Math.imul(h ^ (h >>> 16), 0x45d9f3b) >>> 0;
+    return (h >>> 0) / 4294967296;
+  }
+
+  /** Every exposed, burnable rim or built cell, ranked in the order the Tide would eat them. */
+  function decayCandidates(count = DECAY.blocks) {
     const home = [];
     const built = [];
     for (const [key, id] of blocks) {
@@ -269,7 +283,11 @@ export function createWorld(seed = 1) {
       const z = unpackZ(key);
       if (y < 4) continue;
       if (Math.hypot(x - state.hearth.x, z - state.hearth.z) < DECAY.safeRadius) continue;
-      if (!exposed(x, y, z) || wardedNeighbour(x, y, z)) continue;
+      if (!exposed(x, y, z)) continue;
+      if (wardedNeighbour(x, y, z)) {
+        savedKeys.add(key);
+        continue;
+      }
       (homeKeys.has(key) ? home : built).push(key);
     }
     // The isle itself is the main course; player work is a side dish, so a bridge can outlive a while.
@@ -278,14 +296,51 @@ export function createWorld(seed = 1) {
     const rank = new Map();
     for (const key of home) {
       const d = Math.hypot(unpackX(key) - state.hearth.x, unpackZ(key) - state.hearth.z);
-      rank.set(key, d + decayRandom() * 2.2);
+      rank.set(key, d + cellJitter(key) * 2.2);
     }
     home.sort((a, b) => rank.get(b) - rank.get(a));
+    const ordered = [];
     const fromHome = Math.min(home.length, Math.ceil(count * 0.75));
-    const picked = home.slice(0, fromHome);
-    const rest = Math.max(0, count - picked.length);
-    if (rest) picked.push(...sampleWithoutReplacement(built, rest, decayRandom));
-    if (picked.length < count) picked.push(...home.slice(fromHome, fromHome + (count - picked.length)));
+    ordered.push(...home.slice(0, fromHome));
+    const rest = Math.max(0, count - ordered.length);
+    if (rest && built.length) {
+      built.sort((a, b) => cellJitter(a) - cellJitter(b));
+      ordered.push(...built.slice(0, rest));
+    }
+    if (ordered.length < count) ordered.push(...home.slice(fromHome, fromHome + (count - ordered.length)));
+    return ordered.map((key) => {
+      const x = unpackX(key);
+      const y = unpackY(key);
+      const z = unpackZ(key);
+      return { x, y, z, id: blocks.get(key), key };
+    });
+  }
+
+  /**
+   * Eat the rim. A planned list from decayCandidates is spent first (the blocks the telegraph
+   * pulsed), topped up from the same ranking when the player has changed the rim since.
+   */
+  function decayPulse(count = DECAY.blocks, planned = null) {
+    const picked = [];
+    const seen = new Set();
+    if (planned) {
+      for (const cell of planned) {
+        if (picked.length >= count) break;
+        const key = pack(cell.x, cell.y, cell.z);
+        const id = blocks.get(key);
+        if (id === undefined || !BLOCKS[id].burnable) continue;
+        picked.push(key);
+        seen.add(key);
+      }
+    }
+    if (picked.length < count) {
+      for (const cell of decayCandidates(count + seen.size)) {
+        if (picked.length >= count) break;
+        if (seen.has(cell.key)) continue;
+        picked.push(cell.key);
+        seen.add(cell.key);
+      }
+    }
 
     const removed = [];
     for (const key of picked) {
@@ -366,6 +421,7 @@ export function createWorld(seed = 1) {
     exposed,
     wardedNeighbour,
     decayPulse,
+    decayCandidates,
     raycast,
     updateIntegrity,
     nearestIslet,

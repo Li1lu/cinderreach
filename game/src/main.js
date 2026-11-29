@@ -3,13 +3,13 @@
 // fall into the Ember Deep all meet here.
 //
 // ?seed=N fixes the isle. ?shot=start|play|forge|win|lose stages a scene and sets window.__shotReady.
-import { BEST_KEY, HOTBAR, MUTE_KEY } from './config.js';
+import { BEST_KEY, FAVOURS, HOTBAR, MUTE_KEY, RECORDS_KEY } from './config.js';
 import { CAM_FREE } from './camera.js';
 import { createAudio } from './audio.js';
 import { createGame, MODE_LOST, MODE_PAUSED, MODE_PLAY, MODE_TITLE, MODE_WON } from './game.js';
 import { createInput } from './input.js';
 import { createRenderer } from './render.js';
-import { SHOT_LIST, stageShot } from './shots.js';
+import { SHOT_LIST, SHOT_RECORDS, stageShot } from './shots.js';
 import { buildAtlas } from './textures.js';
 import { createUI } from './ui.js';
 
@@ -34,15 +34,21 @@ window.__cinderGame = game;
 window.__cinderRenderer = renderer;
 const audio = createAudio();
 
-function readBest() {
+function readRecords() {
+  const empty = { bestScore: 0, bestTime: 0, bestGrade: '', runs: 0 };
   try {
-    return Number.parseInt(window.localStorage.getItem(BEST_KEY) ?? '0', 10) || 0;
+    const raw = window.localStorage.getItem(RECORDS_KEY);
+    if (raw) return { ...empty, ...JSON.parse(raw) };
+    const legacy = Number.parseInt(window.localStorage.getItem(BEST_KEY) ?? '0', 10) || 0;
+    return { ...empty, bestScore: legacy };
   } catch {
-    return 0;
+    return empty;
   }
 }
 
-let best = readBest();
+const GRADE_RANK = { C: 1, B: 2, A: 3, S: 4 };
+let records = readRecords();
+let nextFavour = null;
 const ui = createUI({
   atlas,
   onStart: () => startRun(),
@@ -58,12 +64,15 @@ const ui = createUI({
     ui.update(game.run);
   },
   onCraftMake: () => {
-    if (game.craftMake()) ui.update(game.run);
-    else ui.update(game.run);
+    game.craftMake();
+    ui.update(game.run);
   },
+  onBankShard: () => bankShard(),
+  onForgeShard: () => forgeShard(),
+  onFavour: (id) => chooseFavour(id),
 });
 ui.setSeed(seed);
-ui.setBest(best);
+ui.setRecords(records);
 
 function readMuted() {
   try {
@@ -123,16 +132,52 @@ function toggleForge() {
   }
 }
 
-function saveBest() {
-  if (game.run.score > best) {
-    best = game.run.score;
-    try {
-      window.localStorage.setItem(BEST_KEY, String(best));
-    } catch {
-      // Storage can be disabled: the best then lives for this visit only.
-    }
-    ui.setBest(best);
+function gradeRank(grade) {
+  return GRADE_RANK[grade] ?? 1;
+}
+
+/** Fold this run into the persistent records: score, a winning time, grade and run count. */
+function commitRecords() {
+  const run = game.run;
+  records.runs += 1;
+  if (run.score > records.bestScore) records.bestScore = run.score;
+  if (run.mode === MODE_WON && (records.bestTime <= 0 || run.time < records.bestTime)) {
+    records.bestTime = Math.round(run.time * 10) / 10;
   }
+  const grade = game.grade;
+  if (gradeRank(grade) > gradeRank(records.bestGrade)) records.bestGrade = grade;
+  try {
+    window.localStorage.setItem(RECORDS_KEY, JSON.stringify(records));
+    window.localStorage.setItem(BEST_KEY, String(records.bestScore));
+  } catch {
+    // Storage can be disabled: the records then live for this visit only.
+  }
+  ui.setRecords(records);
+}
+
+/** Bank or forge the carried shard from the open Ember Forge. */
+function bankShard() {
+  game.bankShard();
+  ui.update(game.run);
+}
+
+function forgeShard() {
+  game.forgeShard();
+  ui.update(game.run);
+}
+
+/** Queue a favour for the next run only; it is spent when that run starts. */
+function chooseFavour(id) {
+  nextFavour = id;
+  ui.setFavour(id);
+  audio.click();
+}
+
+function consumeFavour() {
+  const favour = nextFavour;
+  nextFavour = null;
+  ui.setFavour(null);
+  return favour;
 }
 
 function handleEvents(events) {
@@ -163,7 +208,7 @@ function startRun() {
   audio.unlock();
   audio.start();
   audio.startAmbient();
-  game.start();
+  game.start(consumeFavour());
   ui.showMode(MODE_PLAY);
   ui.update(game.run);
   input.lock();
@@ -199,16 +244,16 @@ function finishRun() {
     game.setCrafting(false);
     ui.setCraftOpen(false);
   }
-  saveBest();
+  commitRecords();
   ui.showMode(game.run.mode);
   ui.update(game.run);
-  if (game.run.mode === MODE_WON || game.run.mode === MODE_LOST) ui.showEnd(game.run, best);
+  if (game.run.mode === MODE_WON || game.run.mode === MODE_LOST) ui.showEnd(game.run, records, game.grade);
 }
 
 function restartRun() {
   audio.click();
   audio.startAmbient();
-  game.start();
+  game.start(consumeFavour());
   ui.showMode(MODE_PLAY);
   ui.update(game.run);
   input.lock();
@@ -252,8 +297,14 @@ function frame(now) {
     ui.update(run);
   }
   if (intent.craftPressed && run.mode === MODE_PLAY && run.camMode !== CAM_FREE) toggleForge();
-  if (intent.slotPressed >= 0 && run.mode === MODE_PLAY && !run.crafting && intent.slotPressed < HOTBAR.length) {
-    run.slot = intent.slotPressed;
+  if (intent.slotPressed >= 0 && run.mode === MODE_PLAY) {
+    if (run.crafting) {
+      // In the Forge, the digit keys answer the shard's choice: 1 banks it, 2 forges it.
+      if (intent.slotPressed === 0) bankShard();
+      if (intent.slotPressed === 1) forgeShard();
+    } else if (intent.slotPressed < HOTBAR.length) {
+      run.slot = intent.slotPressed;
+    }
   }
   if (intent.pickPressed && run.mode === MODE_PLAY && !run.crafting) pickBlock();
 
@@ -285,8 +336,9 @@ function frame(now) {
     if (intent.confirmPressed) startRun();
   } else if (run.mode === MODE_PAUSED) {
     if (intent.pausePressed || intent.confirmPressed) resumeRun();
-  } else if (intent.confirmPressed) {
-    restartRun();
+  } else if (run.mode === MODE_WON || run.mode === MODE_LOST) {
+    if (intent.slotPressed >= 0 && intent.slotPressed < FAVOURS.length) chooseFavour(FAVOURS[intent.slotPressed].id);
+    if (intent.confirmPressed) restartRun();
   }
 
   renderer.draw(game, elapsed, dt);
@@ -303,11 +355,11 @@ if (shot) {
   ui.showMode(game.run.mode);
   ui.setCraftOpen(game.run.crafting);
   ui.update(game.run);
-  ui.setBest(best);
+  // A staged screenshot always shows its records, even in a fresh browser profile.
+  const shotRecords = records.runs > 0 ? records : { ...SHOT_RECORDS };
+  ui.setRecords(shotRecords);
   if (game.run.mode === MODE_WON || game.run.mode === MODE_LOST) {
-    best = Math.max(best, game.run.score);
-    ui.setBest(best);
-    ui.showEnd(game.run, best);
+    ui.showEnd(game.run, shotRecords, game.grade);
   }
   renderer.draw(game, 3.1, 0.016);
   requestAnimationFrame(() => {

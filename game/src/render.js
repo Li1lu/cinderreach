@@ -260,6 +260,17 @@ precision highp float;
 uniform vec3 uColor;
 void main() { gl_FragColor = vec4(uColor, 1.0); }`;
 
+// The Tide telegraph: the blocks the next bite will take glow ember-red, pulsing before the bite.
+const THREAT_VS = `
+attribute vec3 aPos;
+uniform mat4 uViewProj;
+void main() { gl_Position = uViewProj * vec4(aPos, 1.0); }`;
+
+const THREAT_FS = `
+precision highp float;
+uniform vec4 uColor;
+void main() { gl_FragColor = uColor; }`;
+
 const PART_VS = `
 attribute vec3 aPos;
 attribute vec3 aColor;
@@ -428,6 +439,7 @@ export function createRenderer(canvas, atlas) {
   const tideProgram = makeProgram(gl, TIDE_VS, TIDE_FS);
   const crackProgram = makeProgram(gl, CRACK_VS, CRACK_FS);
   const figureProgram = makeProgram(gl, FIGURE_VS, FIGURE_FS);
+  const threatProgram = makeProgram(gl, THREAT_VS, THREAT_FS);
 
   const attr = (program, name) => gl.getAttribLocation(program, name);
   const uni = (program, name) => gl.getUniformLocation(program, name);
@@ -465,6 +477,10 @@ export function createRenderer(canvas, atlas) {
       viewProj: uni(crackProgram, 'uViewProj'), tex: uni(crackProgram, 'uTex'),
     },
     line: { pos: attr(lineProgram, 'aPos'), viewProj: uni(lineProgram, 'uViewProj'), color: uni(lineProgram, 'uColor') },
+    threat: {
+      pos: attr(threatProgram, 'aPos'), viewProj: uni(threatProgram, 'uViewProj'),
+      color: uni(threatProgram, 'uColor'),
+    },
     part: {
       pos: attr(partProgram, 'aPos'), color: attr(partProgram, 'aColor'),
       size: attr(partProgram, 'aSize'), viewProj: uni(partProgram, 'uViewProj'), cam: uni(partProgram, 'uCam'),
@@ -591,6 +607,7 @@ export function createRenderer(canvas, atlas) {
   const tidePosBuffer = gl.createBuffer();
   const crackPosBuffer = gl.createBuffer();
   const crackUvBuffer = gl.createBuffer();
+  const threatBuffer = gl.createBuffer();
   const figurePosBuffer = gl.createBuffer();
   const figureColorBuffer = gl.createBuffer();
 
@@ -864,6 +881,56 @@ export function createRenderer(canvas, atlas) {
     gl.disable(gl.BLEND);
   }
 
+  /**
+   * Paint the Tide's intent on the blocks it has chosen: a translucent ember shell that swells and
+   * brightens as the bite approaches, so each threatened block is readable from across the isle.
+   */
+  function drawThreats(cells, time) {
+    if (!cells || !cells.length) return;
+    const pulse = 0.5 + 0.5 * Math.sin(time * 8.5);
+    const grow = 0.022 + pulse * 0.028;
+    const p = [];
+    const beams = [];
+    for (const cell of cells) {
+      const xs = [cell.x - grow, cell.x + 1 + grow];
+      const ys = [cell.y - grow, cell.y + 1 + grow];
+      const zs = [cell.z - grow, cell.z + 1 + grow];
+      const quad = (a, b, c, d) => p.push(...a, ...b, ...c, ...a, ...c, ...d);
+      quad([xs[1], ys[0], zs[1]], [xs[1], ys[0], zs[0]], [xs[1], ys[1], zs[0]], [xs[1], ys[1], zs[1]]);
+      quad([xs[0], ys[0], zs[0]], [xs[0], ys[0], zs[1]], [xs[0], ys[1], zs[1]], [xs[0], ys[1], zs[0]]);
+      quad([xs[0], ys[1], zs[1]], [xs[1], ys[1], zs[1]], [xs[1], ys[1], zs[0]], [xs[0], ys[1], zs[0]]);
+      quad([xs[0], ys[0], zs[0]], [xs[1], ys[0], zs[0]], [xs[1], ys[0], zs[1]], [xs[0], ys[0], zs[1]]);
+      quad([xs[0], ys[0], zs[1]], [xs[1], ys[0], zs[1]], [xs[1], ys[1], zs[1]], [xs[0], ys[1], zs[1]]);
+      quad([xs[1], ys[0], zs[0]], [xs[0], ys[0], zs[0]], [xs[0], ys[1], zs[0]], [xs[1], ys[1], zs[0]]);
+      // A tall crossed ember beam over the target: readable above the rim from any camera.
+      const cx = cell.x + 0.5;
+      const cz = cell.z + 0.5;
+      const top = ys[1] + 4.2 + pulse * 0.9;
+      const w = 0.24;
+      const beam = (a, b, c, d) => beams.push(...a, ...b, ...c, ...a, ...c, ...d);
+      beam([cx - w, ys[1], cz], [cx + w, ys[1], cz], [cx + w, top, cz], [cx - w, top, cz]);
+      beam([cx, ys[1], cz - w], [cx, ys[1], cz + w], [cx, top, cz + w], [cx, top, cz - w]);
+    }
+    gl.useProgram(threatProgram);
+    gl.bindBuffer(gl.ARRAY_BUFFER, threatBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(p), gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(loc.threat.pos);
+    gl.vertexAttribPointer(loc.threat.pos, 3, gl.FLOAT, false, 0, 0);
+    gl.uniformMatrix4fv(loc.threat.viewProj, false, viewProj);
+    // The block itself is tinted red (alpha blend), then its ember beam is added on top.
+    gl.uniform4fv(loc.threat.color, [1.0, 0.08, 0.05, 0.5 + pulse * 0.3]);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(false);
+    gl.drawArrays(gl.TRIANGLES, 0, p.length / 3);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(beams), gl.DYNAMIC_DRAW);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+    gl.uniform4fv(loc.threat.color, [1.0, 0.08, 0.2, 0.36 + pulse * 0.4]);
+    gl.drawArrays(gl.TRIANGLES, 0, beams.length / 3);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+  }
+
   function drawParticles(particles, cam) {
     if (!particles.length) return;
     const pos = new Float32Array(particles.length * 3);
@@ -958,6 +1025,7 @@ export function createRenderer(canvas, atlas) {
     setTideTarget(game.run.tideLine ?? HOME.radius);
     drawTide(time, sky.night, dt);
     if (game.run.mode === 'play' && !game.run.crafting) {
+      drawThreats(game.run.tidePreview, time);
       drawOutline(game.target);
       drawGhost(game.target);
       drawCracks(game.target, game.run.mineProgress);
