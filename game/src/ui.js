@@ -4,7 +4,7 @@
 import { CAM_NAMES } from './camera.js';
 import {
   BLOCKS, CINDERSTONE, EMBERGLASS, FAVOURS, HOME, HOTBAR, LOAM, QUARTZ, RECIPES, SLATE, WARD,
-  favourById,
+  WRAITHBANE, WRAITHBANE_COST, favourById,
 } from './config.js';
 import { tileIcon } from './textures.js';
 
@@ -57,7 +57,13 @@ export function createUI(options) {
     forgeForge: $('forge-forge'),
     forgeBankGoal: $('forge-bank-goal'),
     forgeForgeGain: $('forge-forge-gain'),
+    forgeBane: $('forge-bane'),
+    forgeBaneCost: $('forge-bane-cost'),
     forgeChoiceFoot: $('forge-choice-foot'),
+    wraithWarn: $('wraith-warn'),
+    wraithTitle: document.querySelector('#wraith-warn b'),
+    wraithCount: $('wraith-count'),
+    wraithNote: document.querySelector('#wraith-warn em'),
     rightPanel: document.querySelector('.panel.right'),
     mute: $('mute'),
     seed: $('seed-label'),
@@ -127,6 +133,7 @@ export function createUI(options) {
   els.craftMake.addEventListener('click', () => options.onCraftMake?.());
   els.forgeBank.addEventListener('click', () => options.onBankShard?.());
   els.forgeForge.addEventListener('click', () => options.onForgeShard?.());
+  els.forgeBane.addEventListener('click', () => options.onForgeWraithbane?.());
 
   // Three favours for the next run only: pick one, then restart.
   const favourEls = [];
@@ -156,6 +163,7 @@ export function createUI(options) {
     total: -1, full: -1, compass: -1, compassDist: -1, tide: '', urgent: null, muted: null,
     phase: '', tideLine: -1, ring: -1, player: '', grid: '', pal: '', out: '', canForge: null,
     cam: '', carried: '', tideState: '', countdown: '', favour: null, favourPicked: '',
+    wraith: '', wraithState: '', bane: '', baneGain: '',
   };
 
   /** One small diamond per shard still out there: the goal as a picture, not just a number. */
@@ -367,6 +375,26 @@ export function createUI(options) {
       els.rightPanel.classList.toggle('urgent', urgent);
       cache.urgent = urgent;
     }
+    // The wraith warning: the telegraph names what is coming and counts the seconds to move.
+    const wraith = run.wraith ?? { active: 0, state: 'NONE', countdown: 0 };
+    const warnShown = wraith.state === 'RISE' || wraith.state === 'STRIKE';
+    const wraithState = warnShown ? wraith.state : 'NONE';
+    if (cache.wraithState !== wraithState) {
+      cache.wraithState = wraithState;
+      els.wraithWarn.classList.toggle('hidden', !warnShown);
+      els.wraithWarn.classList.toggle('strike', wraith.state === 'STRIKE');
+      els.wraithTitle.textContent = wraith.state === 'STRIKE' ? 'THE WRAITH STRIKES' : 'A WRAITH RISES';
+      els.wraithNote.textContent = wraith.state === 'STRIKE'
+        ? 'IT TURNS SLOWLY — STEP ASIDE'
+        : 'MOVE — WARDSTONE REPELS IT';
+    }
+    if (warnShown) {
+      const count = wraith.state === 'STRIKE' ? 'DODGE' : `${Math.max(0, wraith.countdown).toFixed(1)}s`;
+      if (cache.wraith !== count) {
+        cache.wraith = count;
+        els.wraithCount.textContent = count;
+      }
+    }
     els.prompt.classList.toggle('hidden', !run.canKindle);
     if (run.message && run.messageSeq !== lastMessageSeq) {
       lastMessageSeq = run.messageSeq;
@@ -439,13 +467,23 @@ export function createUI(options) {
     const gain = `+1 Wardstone (have ${run.inventory[WARD] ?? 0})`;
     if (els.forgeBankGoal.textContent !== goal) els.forgeBankGoal.textContent = goal;
     if (els.forgeForgeGain.textContent !== gain) els.forgeForgeGain.textContent = gain;
+    const baneCost = `${WRAITHBANE_COST} shards → 1 Wraithbane (have ${run.inventory[WRAITHBANE] ?? 0})`;
+    if (cache.bane !== baneCost) {
+      cache.bane = baneCost;
+      els.forgeBaneCost.textContent = baneCost;
+    }
+    const baneReady = carried >= WRAITHBANE_COST;
+    if (cache.baneGain !== baneReady) {
+      cache.baneGain = baneReady;
+      els.forgeBane.disabled = !baneReady;
+    }
     const pick = carried <= 0 ? '0' : String(carried);
     if (cache.favourPicked !== pick) {
       cache.favourPicked = pick;
       els.forgeBank.disabled = carried <= 0;
       els.forgeForge.disabled = carried <= 0;
       els.forgeChoiceFoot.textContent = carried > 0
-        ? `${carried} CARRIED — PRESS 1 OR 2 · THE CHOICE IS SPENT ON THIS SHARD`
+        ? `${carried} CARRIED — PRESS 1, 2 OR 3 · EACH CHOICE SPENDS SHARDS`
         : 'CARRY A SKYQUARTZ HERE TO CHOOSE';
     }
   }
@@ -470,6 +508,8 @@ export function createUI(options) {
       ['BLOCKS SAVED', String(run.blocksSaved ?? 0)],
       ['REACH TIME', formatTime(run.time)],
       ['ISLE LEFT', `${run.integrity}%`],
+      ['WRAITH STRIKES', String(run.wraithStrikes ?? 0)],
+      ['SHARDS TAKEN', String(run.wraithShardsLost ?? 0)],
     ];
     els.endStats.innerHTML = rows
       .map(([label, value]) => `<div class="stat"><span>${label}</span><b>${value}</b></div>`)

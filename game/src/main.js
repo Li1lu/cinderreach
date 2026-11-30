@@ -69,6 +69,7 @@ const ui = createUI({
   },
   onBankShard: () => bankShard(),
   onForgeShard: () => forgeShard(),
+  onForgeWraithbane: () => forgeWraithbane(),
   onFavour: (id) => chooseFavour(id),
 });
 ui.setSeed(seed);
@@ -166,6 +167,12 @@ function forgeShard() {
   ui.update(game.run);
 }
 
+/** Spend two carried shards on the stronger ward: the Wraithbane choice on the Forge card. */
+function forgeWraithbane() {
+  game.forgeWraithbane();
+  ui.update(game.run);
+}
+
 /** Queue a favour for the next run only; it is spent when that run starts. */
 function chooseFavour(id) {
   nextFavour = id;
@@ -194,6 +201,11 @@ function handleEvents(events) {
       case 'danger': audio.danger(event.level); break;
       case 'deny': audio.deny(); break;
       case 'forge': audio.forge?.(); break;
+      case 'wraithStalk': audio.wraithStalk(); break;
+      case 'wraithRise': audio.wraithRise(); break;
+      case 'wraithStrikeStart': audio.wraithStrike(); break;
+      case 'wraithHit': audio.wraithHit(); break;
+      case 'wraithRepelled': audio.wraithRepelled(); break;
       case 'win': audio.win(); break;
       case 'lose':
         audio.lose();
@@ -302,6 +314,7 @@ function frame(now) {
       // In the Forge, the digit keys answer the shard's choice: 1 banks it, 2 forges it.
       if (intent.slotPressed === 0) bankShard();
       if (intent.slotPressed === 1) forgeShard();
+      if (intent.slotPressed === 2) forgeWraithbane();
     } else if (intent.slotPressed < HOTBAR.length) {
       run.slot = intent.slotPressed;
     }

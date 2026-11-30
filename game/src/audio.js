@@ -189,6 +189,29 @@ export function createAudio() {
     kindle() {
       [262, 330, 392, 524].forEach((f, i) => tone(f, 0.9, { type: 'triangle', volume: 0.14, delay: i * 0.08 }));
     },
+    /** Something is under the isle: a low, patient growl with no melody to it. */
+    wraithStalk() {
+      tone(58, 0.9, { type: 'sine', volume: 0.16, slide: 44 });
+      burst(0.7, { frequency: 220, volume: 0.07 });
+    },
+    /** The telegraph: a rising, torn hiss that says exactly where the Deep will break through. */
+    wraithRise() {
+      tone(96, 0.7, { type: 'sawtooth', volume: 0.11, slide: 196 });
+      tone(148, 0.7, { type: 'triangle', volume: 0.08, slide: 294, delay: 0.04 });
+      burst(0.5, { frequency: 700, volume: 0.08 });
+    },
+    wraithStrike() {
+      burst(0.28, { frequency: 1500, volume: 0.16 });
+      tone(180, 0.22, { type: 'sawtooth', volume: 0.1, slide: 90 });
+    },
+    wraithHit() {
+      tone(64, 0.4, { type: 'square', volume: 0.24, slide: 38 });
+      burst(0.35, { frequency: 320, volume: 0.22 });
+    },
+    /** A ward turning a wraith back: cold, clean, and a little triumphant. */
+    wraithRepelled() {
+      [392, 523, 784].forEach((f, i) => tone(f, 0.35, { type: 'sine', volume: 0.14, delay: i * 0.07 }));
+    },
     win() {
       [330, 415, 494, 659, 830].forEach((f, i) => tone(f, 1.1, { type: 'triangle', volume: 0.2, delay: i * 0.13 }));
       burst(0.8, { frequency: 1800, volume: 0.12 });

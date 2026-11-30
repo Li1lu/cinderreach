@@ -2,9 +2,10 @@
 // sun, the Ember Deep boiling beneath the isles, the gold outline of the aimed block and drifting
 // ember particles. The mesh is rebuilt only when a block changes, and only exposed faces are sent.
 import { CAM_FIRST } from './camera.js';
-import { AIR, BLOCKS, FOG, HOME, TIDE, TILE, VIEW } from './config.js';
+import { AIR, BLOCKS, FOG, HOME, TIDE, TILE, VIEW, WARD, WRAITH, WRAITHBANE } from './config.js';
 import { buildFigure } from './figure.js';
 import { skyState } from './sky.js';
+import { buildWraithBody } from './wraith-figure.js';
 
 const OFFSET = 128;
 
@@ -226,7 +227,7 @@ void main() {
   float a = (0.5 + 0.5 * flame) * top + base * 0.85;
   a *= (0.8 + 0.2 * sin(uTime * 3.1 + vA * 5.0)) * uFade;
   a *= 0.9 + uNight * 0.45;
-  gl_FragColor = vec4(col * a * 1.7, a);
+  gl_FragColor = vec4(col * a * 1.45, a);
 }`;
 
 // The crack overlay drawn on the block under the pick, one tile per stage.
@@ -610,6 +611,9 @@ export function createRenderer(canvas, atlas) {
   const threatBuffer = gl.createBuffer();
   const figurePosBuffer = gl.createBuffer();
   const figureColorBuffer = gl.createBuffer();
+  const wraithPosBuffer = gl.createBuffer();
+  const wraithColorBuffer = gl.createBuffer();
+  const auraBuffer = gl.createBuffer();
 
   // --- the Cinder Tide's ember wall ----------------------------------------------------------
   let tideCurrent = HOME.radius;
@@ -970,6 +974,186 @@ export function createRenderer(canvas, atlas) {
   }
 
   let figureVertices = 0;
+  let wraithVertices = 0;
+
+  /** Every Wardstone and Wraithbane ward, cached until the world's blocks change. */
+  let wardCache = { version: -1, cells: [] };
+  function wardCells(world) {
+    if (wardCache.version !== world.state.version) {
+      const cells = [];
+      for (const [key, id] of world.blocks) {
+        if (id !== WARD && id !== WRAITHBANE) continue;
+        cells.push({
+          x: ((key >> 16) - OFFSET) + 0.5,
+          y: (key & 255) + 1.02,
+          z: (((key >> 8) & 255) - OFFSET) + 0.5,
+          id,
+        });
+      }
+      wardCache = { version: world.state.version, cells };
+    }
+    return wardCache.cells;
+  }
+
+  /**
+   * The wraiths themselves: the dark voxel body through the figure shader, then their ember eyes and
+   * the rising ember column of a surfacing wraith as additive light, so both read against the dark.
+   */
+  function drawWraiths(game, cam, sky, time) {
+    wraithVertices = 0;
+    const list = game.wraiths?.list ?? [];
+    if (!list.length) return;
+    const { right, up } = cameraBasis(cam);
+    // Bodies first, in the same fog and night light as the Reachwalker's figure.
+    for (const w of list) {
+      if (w.state === 'RETREAT') continue;
+      const body = buildWraithBody(w.x, w.y, w.z, w.yaw, w.age + (w.sway ?? 0));
+      if (!body.count) continue;
+      gl.useProgram(figureProgram);
+      gl.bindBuffer(gl.ARRAY_BUFFER, wraithPosBuffer);
+      gl.bufferData(gl.ARRAY_BUFFER, body.positions, gl.DYNAMIC_DRAW);
+      gl.enableVertexAttribArray(loc.figure.pos);
+      gl.vertexAttribPointer(loc.figure.pos, 3, gl.FLOAT, false, 0, 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, wraithColorBuffer);
+      gl.bufferData(gl.ARRAY_BUFFER, body.colors, gl.DYNAMIC_DRAW);
+      gl.enableVertexAttribArray(loc.figure.color);
+      gl.vertexAttribPointer(loc.figure.color, 3, gl.FLOAT, false, 0, 0);
+      gl.uniformMatrix4fv(loc.figure.viewProj, false, viewProj);
+      gl.uniform3fv(loc.figure.cam, [cam.x, cam.y, cam.z]);
+      gl.uniform3fv(loc.figure.fog, sky.fog);
+      gl.uniform1f(loc.figure.fogNear, sky.fogNear ?? FOG.near);
+      gl.uniform1f(loc.figure.fogFar, sky.fogFar ?? FOG.far);
+      gl.uniform1f(loc.figure.night, sky.night);
+      gl.drawArrays(gl.TRIANGLES, 0, body.count);
+      wraithVertices += body.count;
+
+      // The eyes are drawn as two small billboards so the glow survives any viewing angle.
+      const quad = (p, cx, cy, cz, size) => {
+        const rx = right[0] * size;
+        const ry = right[1] * size;
+        const rz = right[2] * size;
+        const ux = up[0] * size;
+        const uy = up[1] * size;
+        const uz = up[2] * size;
+        p.push(
+          cx - rx - ux, cy - ry - uy, cz - rz - uz,
+          cx + rx - ux, cy + ry - uy, cz + rz - uz,
+          cx + rx + ux, cy + ry + uy, cz + rz + uz,
+          cx - rx - ux, cy - ry - uy, cz - rz - uz,
+          cx + rx + ux, cy + ry + uy, cz + rz + uz,
+          cx - rx + ux, cy - ry + uy, cz - rz + uz,
+        );
+      };
+      const eyes = [];
+      for (const eye of body.eyes) quad(eyes, eye.x, eye.y, eye.z, w.state === 'STRIKE' ? 0.11 : 0.085);
+      gl.useProgram(threatProgram);
+      gl.bindBuffer(gl.ARRAY_BUFFER, threatBuffer);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(eyes), gl.DYNAMIC_DRAW);
+      gl.enableVertexAttribArray(loc.threat.pos);
+      gl.vertexAttribPointer(loc.threat.pos, 3, gl.FLOAT, false, 0, 0);
+      gl.uniformMatrix4fv(loc.threat.viewProj, false, viewProj);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+      gl.depthMask(false);
+      const flicker = 0.75 + 0.25 * Math.sin(time * 9 + (w.sway ?? 0));
+      gl.uniform4fv(loc.threat.color, [1.0, 0.55 + flicker * 0.15, 0.16, 0.92]);
+      gl.drawArrays(gl.TRIANGLES, 0, eyes.length / 3);
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+    }
+
+    // The telegraph: a column of embers standing at the exact block where a wraith will surface.
+    const rising = list.find((w) => w.state === 'RISE');
+    if (rising) {
+      const pulse = 0.5 + 0.5 * Math.sin(time * 7.5);
+      const outer = [];
+      const inner = [];
+      const cx = rising.rise.x;
+      const cz = rising.rise.z;
+      const y0 = rising.rise.y + 0.2;
+      const top = y0 + 9.5 + pulse * 1.2;
+      const column = (p, half) => {
+        p.push(
+          cx - half, y0, cz, cx + half, y0, cz, cx + half, top, cz,
+          cx - half, y0, cz, cx + half, top, cz, cx - half, top, cz,
+          cx, y0, cz - half, cx, y0, cz + half, cx, top, cz + half,
+          cx, y0, cz - half, cx, top, cz + half, cx, top, cz - half,
+        );
+      };
+      column(outer, 0.42 + pulse * 0.1);
+      column(inner, 0.16 + pulse * 0.05);
+      const band = [];
+      const ring = (p, r, w) => {
+        for (let i = 0; i < 12; i += 1) {
+          const a0 = (i / 12) * Math.PI * 2;
+          const a1 = ((i + 1) / 12) * Math.PI * 2;
+          p.push(
+            cx + Math.cos(a0) * (r - w), rising.rise.y + 0.06, cz + Math.sin(a0) * (r - w),
+            cx + Math.cos(a0) * (r + w), rising.rise.y + 0.06, cz + Math.sin(a0) * (r + w),
+            cx + Math.cos(a1) * (r + w), rising.rise.y + 0.06, cz + Math.sin(a1) * (r + w),
+            cx + Math.cos(a0) * (r - w), rising.rise.y + 0.06, cz + Math.sin(a0) * (r - w),
+            cx + Math.cos(a1) * (r + w), rising.rise.y + 0.06, cz + Math.sin(a1) * (r + w),
+            cx + Math.cos(a1) * (r - w), rising.rise.y + 0.06, cz + Math.sin(a1) * (r - w),
+          );
+        }
+      };
+      ring(band, 1.5, 0.22 + pulse * 0.08);
+      gl.useProgram(threatProgram);
+      gl.bindBuffer(gl.ARRAY_BUFFER, threatBuffer);
+      gl.enableVertexAttribArray(loc.threat.pos);
+      gl.vertexAttribPointer(loc.threat.pos, 3, gl.FLOAT, false, 0, 0);
+      gl.uniformMatrix4fv(loc.threat.viewProj, false, viewProj);
+      gl.enable(gl.BLEND);
+      gl.depthMask(false);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(outer), gl.DYNAMIC_DRAW);
+      gl.uniform4fv(loc.threat.color, [1.0, 0.3, 0.07, 0.34 + pulse * 0.18]);
+      gl.drawArrays(gl.TRIANGLES, 0, outer.length / 3);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(inner), gl.DYNAMIC_DRAW);
+      gl.uniform4fv(loc.threat.color, [1.0, 0.72, 0.3, 0.4 + pulse * 0.2]);
+      gl.drawArrays(gl.TRIANGLES, 0, inner.length / 3);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(band), gl.DYNAMIC_DRAW);
+      gl.uniform4fv(loc.threat.color, [1.0, 0.34, 0.08, 0.36 + pulse * 0.2]);
+      gl.drawArrays(gl.TRIANGLES, 0, band.length / 3);
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+    }
+  }
+
+  /**
+   * When a wraith is abroad, draw the reach of the nearest wards as thin circles: the defence is not
+   * decoration, and its edge is visible on the ground the wraith will not cross.
+   */
+  function drawWardAuras(game, cam) {
+    if (!(game.run.wraith?.active > 0)) return;
+    const body = game.player.body;
+    const near = wardCells(game.world)
+      .filter((cell) => Math.hypot(cell.x - body.x, cell.z - body.z) < 20)
+      .sort((a, b) => Math.hypot(a.x - body.x, a.z - body.z) - Math.hypot(b.x - body.x, b.z - body.z))
+      .slice(0, 5);
+    if (!near.length) return;
+    const points = [];
+    for (const cell of near) {
+      const radius = cell.id === WRAITHBANE ? WRAITH.wraithbaneRadius : WRAITH.wardRadius;
+      const segs = 40;
+      for (let i = 0; i < segs; i += 1) {
+        const a0 = (i / segs) * Math.PI * 2;
+        const a1 = ((i + 1) / segs) * Math.PI * 2;
+        points.push(
+          cell.x + Math.cos(a0) * radius, cell.y, cell.z + Math.sin(a0) * radius,
+          cell.x + Math.cos(a1) * radius, cell.y, cell.z + Math.sin(a1) * radius,
+        );
+      }
+    }
+    gl.useProgram(lineProgram);
+    gl.bindBuffer(gl.ARRAY_BUFFER, auraBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(points), gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(loc.line.pos);
+    gl.vertexAttribPointer(loc.line.pos, 3, gl.FLOAT, false, 0, 0);
+    gl.uniformMatrix4fv(loc.line.viewProj, false, viewProj);
+    gl.uniform3fv(loc.line.color, [0.5, 0.88, 1.0]);
+    gl.drawArrays(gl.LINES, 0, points.length / 3);
+  }
 
   /** The blocky Reachwalker, drawn whenever the camera is not standing in their eyes. */
   function drawFigure(game, cam, sky) {
@@ -1024,6 +1208,8 @@ export function createRenderer(canvas, atlas) {
     // The Tide's wall is the twist made visible: it stands where the rim used to be.
     setTideTarget(game.run.tideLine ?? HOME.radius);
     drawTide(time, sky.night, dt);
+    drawWraiths(game, cam, sky, time);
+    drawWardAuras(game, cam);
     if (game.run.mode === 'play' && !game.run.crafting) {
       drawThreats(game.run.tidePreview, time);
       drawOutline(game.target);
@@ -1042,7 +1228,7 @@ export function createRenderer(canvas, atlas) {
     gl,
     debug: () => ({
       tideCurrent, tideBuilt, target: tideRadiusFromTarget, error: gl.getError(),
-      figureVertices,
+      figureVertices, wraithVertices,
     }),
   };
 }

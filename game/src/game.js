@@ -5,7 +5,7 @@
 import {
   AIR, BLOCKS, COLLAPSE, CYCLE, DANGER, DECAY, HARDNESS, HEARTH, HOME, HOTBAR, PLAYER, QUARTZ,
   RECIPES, SHARD, SHARDS_TOTAL, START_INVENTORY, TIDE, TIDE_BITE_HOLD, TIDE_WARN, TIDE_WARN_SIGHT,
-  WARD, favourById,
+  WARD, WRAITH, WRAITHBANE, WRAITHBANE_COST, favourById,
 } from './config.js';
 import {
   CAM_FIRST, CAM_FREE, CAM_NAMES, cameraDirection, computeCamera, flyCamera,
@@ -14,6 +14,7 @@ import { createPlayer } from './player.js';
 import { createRandom } from './random.js';
 import { skyState } from './sky.js';
 import { createWorld } from './world.js';
+import { createWraiths } from './wraiths.js';
 
 export const MODE_TITLE = 'title';
 export const MODE_PLAY = 'play';
@@ -27,6 +28,7 @@ export function createGame(seed) {
   const random = createRandom(seed ^ 0x5eed1234);
   const particles = [];
   const events = [];
+  const wraiths = createWraiths();
 
   const run = {
     mode: MODE_TITLE,
@@ -80,6 +82,11 @@ export function createGame(seed) {
     mineKey: null,
     /** Which of the four views is in use (see camera.js). */
     camMode: CAM_FIRST,
+    /** The Ember Wraiths: when the next one is due, and the readout the HUD warning shows. */
+    wraithNext: WRAITH.firstSpawn + WRAITH.safeAfterStart,
+    wraith: { active: 0, state: 'NONE', countdown: 0 },
+    wraithStrikes: 0,
+    wraithShardsLost: 0,
   };
   let target = null;
   /** A staged camera for the title and screenshot scenes, and the free camera's own pose. */
@@ -172,6 +179,7 @@ export function createGame(seed) {
     run.mineProgress = 0;
     run.mineKey = null;
     run.camMode = CAM_FIRST;
+    wraiths.reset(run);
     target = null;
     freeCam = null;
     flyCam = null;
@@ -392,6 +400,25 @@ export function createGame(seed) {
     say(`Banked ${run.shards} / ${run.total}. The Hearth grows warm; the Tide bites sooner.`);
     events.push({ type: 'bank' });
     if (run.shards >= run.total) say('Every shard is banked. Carry the light to the Hearth and press E.');
+    return true;
+  }
+
+  /**
+   * Forge two carried Skyquartz into one Wraithbane ward: the stronger repulsion, at twice the price
+   * of a Wardstone in progress. The trade-off is printed on the Forge card before the player chooses.
+   */
+  function forgeWraithbane() {
+    const carried = run.inventory[QUARTZ] ?? 0;
+    if (carried < WRAITHBANE_COST) {
+      say(`Wraithbane needs ${WRAITHBANE_COST} carried Skyquartz. Break another crystal first.`);
+      events.push({ type: 'deny' });
+      return false;
+    }
+    run.inventory[QUARTZ] -= WRAITHBANE_COST;
+    run.inventory[WRAITHBANE] = (run.inventory[WRAITHBANE] ?? 0) + 1;
+    run.score += SHARD.wraithbaneScore;
+    say('Wraithbane ward forged: repels wraiths 12 m, more than twice a Wardstone. Two shards stay unbanked.');
+    events.push({ type: 'forge', block: WRAITHBANE });
     return true;
   }
 
@@ -698,6 +725,51 @@ export function createGame(seed) {
       run.tideState = 'RESTING';
       run.tidePreview = [];
     }
+
+    // The Deep sends its Wraiths: stalk, rise, strike and retreat, all of it readable on screen.
+    wraiths.update(dt, {
+      run,
+      player,
+      world,
+      random,
+      say,
+      event: (entry) => events.push(entry),
+      burst,
+      onStrike: wraithStrike,
+    });
+    if (run.integrity <= COLLAPSE.integrity && run.mode === MODE_PLAY) {
+      runGrade = gradeOf();
+      fail('collapse', 'The isle shears away beneath you.');
+      return;
+    }
+  }
+
+  /**
+   * One wraith's strike lands: the body is thrown back, and the Deep takes one carried Skyquartz —
+   * or, with none to take, one point of the isle's integrity. It is always survivable, never silent.
+   */
+  function wraithStrike(wraith) {
+    let dx = player.body.x - wraith.x;
+    let dz = player.body.z - wraith.z;
+    const len = Math.hypot(dx, dz) || 1;
+    dx /= len;
+    dz /= len;
+    player.body.vx += dx * WRAITH.knockback;
+    player.body.vz += dz * WRAITH.knockback;
+    player.body.vy = Math.max(player.body.vy, WRAITH.knockUp);
+    player.body.onGround = false;
+    run.wraithStrikes += 1;
+    if ((run.inventory[QUARTZ] ?? 0) > 0) {
+      run.inventory[QUARTZ] -= 1;
+      run.wraithShardsLost += 1;
+      say(`The Wraith tears a Skyquartz from your pack (${run.inventory[QUARTZ]} left) and dives.`);
+    } else {
+      world.damage(1);
+      run.integrity = world.state.integrity;
+      run.tideLine = tideRadius();
+      say('The Wraith claws the isle — integrity −1. A Wardstone would have kept it out.');
+    }
+    events.push({ type: 'wraithHit' });
   }
 
   function getCamera() {
@@ -765,6 +837,9 @@ export function createGame(seed) {
     craftRemove,
     craftRecipe,
     craftMake,
+    forgeWraithbane,
+    wraiths,
+    stageWraith: (spec) => wraiths.stage(run, spec),
     setCrafting,
     fillForge,
     refreshTide,

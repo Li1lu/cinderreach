@@ -56,59 +56,67 @@ function wardArc(game, radius, from, to, count) {
 }
 
 /**
- * The telegraph: the rim already bitten down, the next six blocks pulsing ember-red under a 0.8 s
- * countdown, seen from just outside the burning line.
+ * The wraith telegraph: ember eyes and a rising ember column mark the block where an Ember Wraith
+ * will surface, the HUD warns A WRAITH RISES with its countdown, and the warded rim glows behind it.
+ * Everything in the scene is the live game state under the live renderer.
  */
-function telegraph(game) {
+function wraithScene(game) {
   game.resetRun();
   game.run.mode = MODE_PLAY;
-  chew(game, 62);
-  game.run.shards = 3;
+  chew(game, 78);
+  game.setClock(320);
+  game.run.shards = 4;
   game.run.total = game.world.state.shardSpots.length;
-  game.run.placed = wardArc(game, 10.5, -0.5, 1.5, 9) + 3;
-  game.run.mined = 28;
-  game.run.time = 71;
-  game.run.score = 1060;
-  game.run.inventory[WARD] = 8;
+  game.run.placed = wardArc(game, 10.5, -0.9, 1.3, 11) + 4;
+  game.run.mined = 34;
+  game.run.time = 74;
+  game.run.score = 1240;
+  game.run.inventory[WARD] = 7;
+  game.run.inventory[QUARTZ] = 2;
   game.run.decayEvery = 1.35;
   game.run.decayBlocks = 6;
-  game.run.decayIn = 0.78;
+  game.run.decayIn = 1.15;
   game.run.integrity = game.world.state.integrity;
   game.run.tideLine = game.tideRadius();
-  game.refreshTide();
-  stand(game, 0, 8);
+  stand(game, 1, 4);
 
-  const cells = game.run.tidePreview;
-  let cx = 0;
-  let cy = HOME.top;
-  let cz = 0;
-  if (cells.length) {
-    for (const cell of cells) {
-      cx += cell.x + 0.5;
-      cy += cell.y + 0.5;
-      cz += cell.z + 0.5;
-    }
-    cx /= cells.length;
-    cy /= cells.length;
-    cz /= cells.length;
-  } else {
-    cx = 12;
-    cz = 4;
+  // A surfacing point on solid, unwarded ground a few strides from the Reachwalker.
+  const candidates = [[4, 7], [5, 6], [4, 8], [5, 8], [3, 9], [6, 5]];
+  let rise = null;
+  for (const [x, z] of candidates) {
+    const top = game.world.topSolid(x, z);
+    if (top < HOME.top - 2) continue;
+    rise = { x: x + 0.5, y: top + 1, z: z + 0.5 };
+    break;
   }
-  const dist = Math.hypot(cx, cz) || 1;
-  const ox = cx / dist;
-  const oz = cz / dist;
-  const cam = {
-    x: cx + ox * 9,
-    y: cy + 15,
-    z: cz + oz * 9,
-    yaw: 0,
-    pitch: 0,
-  };
-  game.setFreeCam(aim(cam, cx, cy - 1.2, cz));
-  for (const cell of cells) game.burst(cell.x, cell.y, cell.z, [1, 0.32, 0.1], 1, 'ember');
-  game.run.message = 'Ember-red means the Tide is gathering: six blocks, then it bites.';
-  game.run.messageSeq += 1;
+  if (!rise) rise = { x: 4.5, y: HOME.top + 1, z: 9.5 };
+  game.stageWraith({
+    state: 'RISE',
+    x: rise.x,
+    y: rise.y,
+    z: rise.z,
+    riseX: rise.x,
+    riseY: rise.y,
+    riseZ: rise.z,
+    stalkX: rise.x + 3,
+    stalkY: rise.y - 2.6,
+    stalkZ: rise.z + 3,
+    yaw: Math.atan2(4.4, -2.6),
+    timer: 1.9,
+    age: 4.4,
+  });
+  // Embers already climbing the column, so the still frame carries the motion.
+  for (let i = 0; i < 34; i += 1) {
+    game.burst(rise.x, rise.y + 0.3 + (i / 34) * 4.6, rise.z, [1, 0.34, 0.1], 1, 'ember');
+  }
+  const cx = rise.x;
+  const cy = rise.y + 1;
+  const cz = rise.z;
+  // Inside the burning ring and on its inner side: the wraith and column fill the frame, with the
+  // Tide wall burning behind them instead of washing across the lens.
+  const cam = { x: cx + 4.4, y: cy + 2.2, z: cz + 2.6, yaw: 0, pitch: 0 };
+  game.setFreeCam(aim(cam, cx, cy + 1.4, cz));
+  game.run.message = '';
   return game;
 }
 
@@ -160,6 +168,8 @@ function ending(game) {
   game.run.integrity = game.world.state.integrity;
   game.run.closeCalls = 3;
   game.run.blocksSaved = 27;
+  game.run.wraithStrikes = 2;
+  game.run.wraithShardsLost = 1;
   game.run.tideLine = game.tideRadius();
   game.setClock(150);
   const hearth = game.world.state.hearth;
@@ -201,15 +211,15 @@ export function stageShot(name, game) {
     game.run.messageSeq = 0;
     return game;
   }
-  if (name === 'play') return telegraph(game);
+  if (name === 'play') return wraithScene(game);
   if (name === 'forge') return forge(game);
   if (name === 'win') return ending(game);
   return drowned(game);
 }
 
-/** The four shipped scenes, in screenshot order: telegraph, title, forge choice, end card. */
+/** The four shipped scenes, in screenshot order: wraith, title, forge choice, end card. */
 export const SHOT_LIST = [
-  { name: 'play', file: '1-tide.jpg', query: '?shot=play&seed=7' },
+  { name: 'play', file: '1-wraith.jpg', query: '?shot=play&seed=7' },
   { name: 'start', file: '2-title.jpg', query: '?shot=start&seed=7' },
   { name: 'forge', file: '3-forge.jpg', query: '?shot=forge&seed=7' },
   { name: 'win', file: '4-end.jpg', query: '?shot=win&seed=7' },

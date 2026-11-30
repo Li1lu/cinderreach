@@ -4,6 +4,7 @@
 // far islets stay whole while your rim, your floor and your bridge burn. Wardstone is never eaten.
 import {
   AIR, ASHWOOD, BLOCKS, CHALK, CINDERSTONE, DECAY, EMBERGLASS, HEARTH, HOME, LOAM, QUARTZ, SLATE, WARD,
+  WRAITHBANE,
 } from './config.js';
 import { createRandom } from './random.js';
 import { fbm2, fbm3 } from './noise.js';
@@ -31,6 +32,8 @@ export function createWorld(seed = 1) {
     seed,
     homeTotal: 0,
     integrity: 100,
+    /** Points the Deep has clawed off the isle outside the Tide's own bites (Ember Wraith strikes). */
+    penalty: 0,
     burned: 0,
     hearth: { x: 0, y: HOME.top + 1, z: 0 },
     shardSpots: [],
@@ -131,6 +134,7 @@ export function createWorld(seed = 1) {
     builtKeys.clear();
     state.shardSpots.length = 0;
     state.islets.length = 0;
+    state.penalty = 0;
     state.burned = 0;
     savedKeys.clear();
     state.version += 1;
@@ -214,7 +218,18 @@ export function createWorld(seed = 1) {
     }
     let left = 0;
     for (const key of rimKeys) if (blocks.has(key)) left += 1;
-    state.integrity = Math.max(0, Math.round((left / state.homeTotal) * 100));
+    state.integrity = Math.max(0, Math.round((left / state.homeTotal) * 100) - state.penalty);
+    return state.integrity;
+  }
+
+  /**
+   * Claw a point of integrity off the isle without removing a block: an Ember Wraith's strike when
+   * the Reachwalker carries no shard. The penalty is part of the isle's health, so the HUD, the tide
+   * line and the collapse check all see it, exactly like rock burned by the Cinder Tide.
+   */
+  function damage(points = 1) {
+    state.penalty += Math.max(0, points);
+    updateIntegrity();
     return state.integrity;
   }
 
@@ -250,8 +265,21 @@ export function createWorld(seed = 1) {
     return (
       get(x + 1, y, z) === WARD || get(x - 1, y, z) === WARD ||
       get(x, y + 1, z) === WARD || get(x, y - 1, z) === WARD ||
-      get(x, y, z + 1) === WARD || get(x, y, z - 1) === WARD
+      get(x, y, z + 1) === WARD || get(x, y, z - 1) === WARD ||
+      get(x + 1, y, z) === WRAITHBANE || get(x - 1, y, z) === WRAITHBANE ||
+      get(x, y + 1, z) === WRAITHBANE || get(x, y - 1, z) === WRAITHBANE ||
+      get(x, y, z + 1) === WRAITHBANE || get(x, y, z - 1) === WRAITHBANE
     );
+  }
+
+  /** Every Wardstone and Wraithbane ward in the world, for the wraiths' repulsion and its aura. */
+  function wardCells() {
+    const cells = [];
+    for (const [key, id] of blocks) {
+      if (id !== WARD && id !== WRAITHBANE) continue;
+      cells.push({ x: unpackX(key), y: unpackY(key), z: unpackZ(key), id });
+    }
+    return cells;
   }
 
   /**
@@ -420,6 +448,8 @@ export function createWorld(seed = 1) {
     topSolid,
     exposed,
     wardedNeighbour,
+    wardCells,
+    damage,
     decayPulse,
     decayCandidates,
     raycast,

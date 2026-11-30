@@ -1,9 +1,9 @@
 [
   {
-    "name": "1-tide.jpg",
+    "name": "1-wraith.jpg",
     "query": "?shot=play&seed=7",
     "scene": "play",
-    "caption": "The Tide telegraph: the six blocks it will eat next pulse ember-red while the HUD counts down (TIDE BITES IN 0.6s — 6 BLOCKS) and names the state, GATHERING, above a warded rim.",
+    "caption": "An Ember Wraith surfacing at night: a column of rising embers marks the exact block it will break through, the HUD counts A WRAITH RISES — 1.9s, and its dark voxel body and ember eyes stand over the warded rim while the Cinder Tide wall burns behind.",
     "width": 1280,
     "height": 720,
     "quality": 0.88
@@ -12,7 +12,7 @@
     "name": "2-title.jpg",
     "query": "?shot=start&seed=7",
     "scene": "start",
-    "caption": "The title screen over the living isle, with the controls and the persisted records: best reach, best winning time, best grade and runs.",
+    "caption": "The title screen over the living isle, naming the Wraiths of the Deep beside the controls and the persisted records: best reach, best winning time, best grade and runs.",
     "width": 1280,
     "height": 720,
     "quality": 0.88
@@ -21,7 +21,7 @@
     "name": "3-forge.jpg",
     "query": "?shot=forge&seed=7",
     "scene": "forge",
-    "caption": "The Ember Forge choice at night: three carried Skyquartz, the live 2x2 recipe for Wardstone, and keys 1 BANK vs 2 FORGE with the trade-off printed on each.",
+    "caption": "The Ember Forge choice at night: three carried Skyquartz and the live 2x2 recipe, keys 1 BANK and 2 FORGE WARDSTONE, plus 3 FORGE WRAITHBANE — two shards for the stronger 12 m ward — each trade-off printed on its key.",
     "width": 1280,
     "height": 720,
     "quality": 0.88
@@ -30,7 +30,7 @@
     "name": "4-end.jpg",
     "query": "?shot=win&seed=7",
     "scene": "win",
-    "caption": "The end card: the run tallied (shards banked, close calls, blocks saved, time, integrity), an A grade, the persisted best records, and three favours to pick for the next run.",
+    "caption": "The end card: the run tallied (shards, close calls, blocks saved, wraith strikes, shards taken, time, integrity), an A grade, the persisted best records, and three favours to pick for the next run.",
     "width": 1280,
     "height": 720,
     "quality": 0.88

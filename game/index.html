@@ -208,7 +208,30 @@
   .forge-pick.forge { border-color: rgba(255, 210, 140, 0.42); background: linear-gradient(180deg, rgba(120, 96, 30, 0.35), rgba(50, 40, 20, 0.4)); }
   .forge-pick:hover { filter: brightness(1.12); }
   .forge-pick:disabled { opacity: 0.32; cursor: default; filter: none; }
+  .forge-pick.bane {
+    grid-column: 1 / -1; flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 4px 8px;
+    border-color: rgba(120, 220, 255, 0.45);
+    background: linear-gradient(180deg, rgba(20, 70, 96, 0.45), rgba(14, 34, 48, 0.45));
+  }
+  .forge-pick.bane b { color: #c8f4ff; }
+  .forge-pick.bane em { flex-basis: 100%; color: #8fb7c6; }
   .forge-choice-foot { margin-top: 6px; text-align: center; font: 700 7.5px/1.4 ui-monospace, monospace; letter-spacing: 0.1em; color: #9d87a8; }
+
+  /* The wraith telegraph: a HUD warning with the countdown, loud enough to read at a glance. */
+  .wraith-warn {
+    position: absolute; left: 50%; top: 12.5%; transform: translateX(-50%);
+    display: flex; flex-direction: column; align-items: center; gap: 3px;
+    padding: 9px 20px 8px; border-radius: 2px;
+    background: linear-gradient(180deg, rgba(70, 18, 8, 0.9), rgba(28, 8, 10, 0.82));
+    border: 1px solid rgba(255, 96, 40, 0.8);
+    box-shadow: 0 0 34px rgba(255, 70, 20, 0.35), inset 0 0 22px rgba(255, 90, 30, 0.12);
+    animation: wraithPulse 0.62s ease-in-out infinite;
+  }
+  .wraith-warn b { font: 900 13px/1 ui-monospace, monospace; letter-spacing: 0.28em; color: #ffcf9a; }
+  .wraith-warn span { font: 900 26px/1 ui-monospace, monospace; letter-spacing: 0.04em; color: #fff2e0; text-shadow: 0 0 18px rgba(255, 90, 30, 0.9); }
+  .wraith-warn em { font: 700 7.5px/1 ui-monospace, monospace; font-style: normal; letter-spacing: 0.18em; color: #ff9d70; }
+  .wraith-warn.strike b { color: #ffb0a0; }
+  @keyframes wraithPulse { 0%, 100% { box-shadow: 0 0 26px rgba(255, 70, 20, 0.28); } 50% { box-shadow: 0 0 44px rgba(255, 80, 24, 0.5); } }
 
   /* End card: the grade, the records and three favours for the next run. */
   .end-grade { display: flex; align-items: baseline; justify-content: center; gap: 10px; margin: -4px 0 14px; }
@@ -409,7 +432,7 @@
         <div><kbd>Mouse</kbd> look</div>
         <div><kbd>Space</kbd> jump · hold to drift</div>
         <div><kbd>LMB</kbd> mine · <kbd>RMB</kbd> place</div>
-        <div><kbd>1–7</kbd> choose a block</div>
+        <div><kbd>1–8</kbd> choose a block</div>
         <div><kbd>C</kbd> Ember Forge</div>
         <div><kbd>E</kbd> kindle the Hearth</div>
         <div><kbd>MMB</kbd> pick the aimed block</div>
@@ -417,7 +440,7 @@
         <div><kbd>M</kbd> sound on / off</div>
       </div>
       <button id="start" class="btn">Step onto the isle</button>
-      <div class="fine">Every block you place is a wager. The Cinder Tide eats any exposed edge that is not <b style="color:#ffd27a">Wardstone</b>. Fall into the Deep and the isle forgets you.</div>
+      <div class="fine">Every block you place is a wager. The Cinder Tide eats any exposed edge that is not <b style="color:#ffd27a">Wardstone</b>. When the Tide is high, <b style="color:#ff9d70">Ember Wraiths</b> rise from the Deep: watch for their eyes, step out of the ember column, and stand beside a ward — they never strike warded ground.</div>
       <div id="best-title" class="fine" style="color:#b79cbf"></div>
       <div id="title-records" class="title-records"></div>
       <div id="title-favour" class="title-favour hidden"></div>
@@ -458,6 +481,11 @@
         <div class="tide-map-labels"><span>TIDE LINE</span><b id="tide-line">16 m</b></div>
       </div>
     </div>
+    <div id="wraith-warn" class="wraith-warn hidden">
+      <b>A WRAITH RISES</b>
+      <span id="wraith-count">2.6s</span>
+      <em>MOVE — WARDSTONE REPELS IT</em>
+    </div>
     <button id="mute" class="mute on" type="button" aria-pressed="false">SOUND ON</button>
     <div id="crosshair"><span></span></div>
     <div id="prompt" class="hidden">E — KINDLE THE HEARTH</div>
@@ -486,13 +514,18 @@
               <span id="forge-forge-gain">+1 Wardstone for the rim</span>
               <em>The Hearth gets no closer.</em>
             </button>
+            <button id="forge-bane" class="forge-pick bane" type="button">
+              <b>3 · FORGE WRAITHBANE</b>
+              <span id="forge-bane-cost">2 carried shards → 1 ward, 12 m repel</span>
+              <em>Twice a Wardstone's reach against Wraiths — and two shards less to bank.</em>
+            </button>
           </div>
           <div class="forge-choice-foot" id="forge-choice-foot">CARRY A SHARD HERE TO CHOOSE</div>
         </div>
         <button id="craft-make" class="btn" type="button">FORGE THE RECIPE</button>
       </div>
     </div>
-    <div class="hint">LMB mine · RMB place · 1–7 block · C forge · V camera · M sound · hold SPACE to drift</div>
+    <div class="hint">LMB mine · RMB place · 1–8 block · C forge · V camera · M sound · hold SPACE to drift</div>
   </div>
 
   <div id="pause" class="overlay hidden">

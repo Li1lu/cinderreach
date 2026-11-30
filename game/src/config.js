@@ -12,6 +12,7 @@ export const HEARTH = 6;
 export const EMBERGLASS = 7;
 export const ASHWOOD = 8;
 export const CINDERSTONE = 9;
+export const WRAITHBANE = 10;
 
 /** Atlas tile numbers, drawn by textures.js (8 columns of 16px tiles). */
 export const TILE = {
@@ -41,6 +42,8 @@ export const TILE = {
   crack1: 25,
   crack2: 26,
   crack3: 27,
+  wardbane: 28,
+  wardbane2: 29,
 };
 
 /**
@@ -148,10 +151,21 @@ export const BLOCKS = [
     yield: CINDERSTONE,
     chip: [0.42, 0.2, 0.16],
   },
+  {
+    name: 'Wraithbane',
+    solid: true,
+    mineable: true,
+    burnable: false,
+    glow: 1,
+    tiles: { top: TILE.wardbane, side: TILE.wardbane, bottom: TILE.wardbane },
+    variants: { top: [TILE.wardbane, TILE.wardbane2], side: [TILE.wardbane, TILE.wardbane2] },
+    yield: WRAITHBANE,
+    chip: [0.6, 0.95, 1.0],
+  },
 ];
 
-/** The hotbar, in key order 1 to 7 (the last three are mined or forged). */
-export const HOTBAR = [LOAM, SLATE, CHALK, WARD, ASHWOOD, CINDERSTONE, EMBERGLASS];
+/** The hotbar, in key order 1 to 8 (the last four are mined or forged). */
+export const HOTBAR = [LOAM, SLATE, CHALK, WARD, ASHWOOD, CINDERSTONE, EMBERGLASS, WRAITHBANE];
 
 export const WORDS = {
   loam: 'Emberloam',
@@ -170,6 +184,9 @@ export const RECIPES = [
   { out: EMBERGLASS, count: 2, inputs: { [QUARTZ]: 1, [CHALK]: 2 }, label: '1 Skyquartz + 2 Palewash' },
 ];
 
+/** The Wraithbane ward: two carried shards at the Forge buy one stronger ward block. */
+export const WRAITHBANE_COST = 2;
+
 /** Seconds for one full day (20 minutes) and how far into it a run starts (late afternoon). */
 export const CYCLE = { length: 1200, startPhase: 0.62 };
 
@@ -183,6 +200,7 @@ export const HARDNESS = {
   [EMBERGLASS]: 0.4,
   [ASHWOOD]: 0.3,
   [CINDERSTONE]: 0.62,
+  [WRAITHBANE]: 0.64,
 };
 
 export const SHARDS_TOTAL = 10;
@@ -230,7 +248,7 @@ export const PLAYER = {
 };
 export const START_INVENTORY = {
   [LOAM]: 44, [SLATE]: 26, [CHALK]: 14, [WARD]: 14,
-  [ASHWOOD]: 10, [CINDERSTONE]: 8, [EMBERGLASS]: 4, [QUARTZ]: 0,
+  [ASHWOOD]: 10, [CINDERSTONE]: 8, [EMBERGLASS]: 4, [WRAITHBANE]: 0, [QUARTZ]: 0,
 };
 export const BEST_KEY = 'cinderreach-best';
 export const MUTE_KEY = 'cinderreach-muted';
@@ -246,7 +264,37 @@ export const TIDE_WARN_SIGHT = 1.8;
 export const TIDE_BITE_HOLD = 0.45;
 
 /** A shard is one of two things: progress banked toward the Hearth, or one Wardstone forged. */
-export const SHARD = { bankScore: 200, forgeScore: 120, forgeWard: 1 };
+export const SHARD = { bankScore: 200, forgeScore: 120, forgeWard: 1, wraithbaneScore: 150 };
+
+/**
+ * The Ember Wraiths of the Deep. A wraith stalks under the isle with its ember eyes showing, then a
+ * column of rising embers marks exactly where it will surface for `rise` seconds; it lunges slowly
+ * and turns slowly, dives after one strike, and never strikes a warded area. Wardstone repels it at
+ * `wardRadius`, a forged Wraithbane ward at `wraithbaneRadius`. They start only after `firstSpawn`
+ * seconds and grow more frequent as shards are banked and the isle's integrity falls.
+ */
+export const WRAITH = {
+  firstSpawn: 30,
+  safeAfterStart: 8,
+  stalk: 4.2,
+  rise: 2.6,
+  lunge: 1.15,
+  retreat: 1.35,
+  lungeSpeed: 7.4,
+  turnRate: 1.9,
+  contact: 1.1,
+  riseMin: 3.6,
+  riseMax: 7.4,
+  eyeHeight: 2.0,
+  knockback: 8.6,
+  knockUp: 4.4,
+  wardRadius: 5.5,
+  wraithbaneRadius: 12,
+  lateShards: 5,
+  lateIntegrity: 62,
+  spawnEvery: 32,
+  spawnEveryLate: 15,
+};
 
 /**
  * The three favours offered at the end of a run, good for the next run only. Each bends one rule

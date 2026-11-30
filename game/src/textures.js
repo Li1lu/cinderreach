@@ -171,6 +171,35 @@ function ward(px, rng, variant = 0) {
   speckle(px, rng, 5, [28, 21, 42]);
 }
 
+/**
+ * Wraithbane: a colder, harder ward than Wardstone — a black glass face cut with a pale-blue eye
+ * sigil, its rim gold. It reads at a glance as the stronger charm against what comes out of the Deep.
+ */
+function wardbane(px, rng, variant = 0) {
+  for (let y = 0; y < TILE_PX; y += 1) {
+    for (let x = 0; x < TILE_PX; x += 1) {
+      const n = noise2(x * 0.65 + variant * 3.7, y * 0.65, 83);
+      px(x, y, mix([18, 26, 36], [38, 58, 74], n));
+    }
+  }
+  // A bright cold eye at the centre of the face, and a gold ring around it.
+  for (let y = 0; y < 16; y += 1) {
+    for (let x = 0; x < 16; x += 1) {
+      const d = Math.hypot(x - 7.5, y - 7.5);
+      if (d > 4.6 && d < 5.8) px(x, y, variant === 1 ? [255, 206, 120] : [255, 184, 84]);
+      if (d < 3.6) px(x, y, mix([70, 210, 236], [198, 250, 255], 1 - d / 3.6));
+    }
+  }
+  px(7, 7, [240, 253, 255]);
+  px(8, 8, [228, 250, 255]);
+  // Two gold chevrons chasing the eye, so the block reads as a ward even at a distance.
+  for (let i = 0; i < 4; i += 1) {
+    px(2 + i, 3, [255, 214, 130]);
+    px(13 - i, 12, [255, 196, 104]);
+  }
+  speckle(px, rng, 4, [12, 18, 26]);
+}
+
 /** Skyquartz: pink crystal shards in dark host rock; the shards grow a little differently. */
 function quartz(px, rng, variant = 0) {
   for (let y = 0; y < TILE_PX; y += 1) {
@@ -387,8 +416,10 @@ export function buildAtlas(seed = 7) {
   tile(ctx, 6, 2, (px) => cinderstone(px, rng, 0));
   tile(ctx, 7, 2, (px) => cinderstone(px, rng, 1));
 
-  // Row 3: the four crack stages drawn over whatever block is being mined.
+  // Row 3: the four crack stages drawn over whatever block is being mined, then the Wraithbane ward.
   for (let stage = 0; stage < 4; stage += 1) tile(ctx, stage, 3, (px) => cracks(px, rng, stage));
+  tile(ctx, 4, 3, (px) => wardbane(px, rng, 0));
+  tile(ctx, 5, 3, (px) => wardbane(px, rng, 1));
   return { canvas, cols: COLS, rows: ROWS, tilePx: TILE_PX };
 }
 
